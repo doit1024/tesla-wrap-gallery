@@ -1,0 +1,94 @@
+<!doctype html><html><meta charset="utf-8"><title>Rendering</title><body>
+<button id="export" disabled>导出视频流</button><canvas id="source" style="width:640px;height:400px"></canvas><canvas id="movie" width="1080" height="1920" style="width:360px"></canvas>
+<script type=module>
+import {initTeslaGallery} from '/src/gallery.js';
+import {collection,artwork} from '/src/collection.js';
+const screen=document.querySelector('#movie'), c=screen.getContext('2d',{alpha:false});
+const g=await initTeslaGallery(document.querySelector('#source'),{initialId:'custom-livery'});
+g.showStage(true);
+let last=-1;
+const items=collection;
+const fps=24,per=60,count=per*items.length+48;
+const clamp=x=>Math.min(1,Math.max(x,0));
+const ease=x=>clamp(x)**2*(3-2*clamp(x));
+function mix(a,b,k){
+  return 'rgb('+[1,3,5].map(i=>Math.round(parseInt(a.slice(i,i+2),16)*(1-k)+parseInt(b.slice(i,i+2),16)*k)).join(',')+')';
+}
+function type(txt,x,y,size,weight=700,ital=false,width=924,align='center'){
+ c.textAlign=align;
+ c.font=(ital?'italic ':'')+weight+' '+size+'px "Helvetica Neue", Arial, "PingFang SC", sans-serif';
+ c.fillText(txt,x,y,width);
+}
+function frame(i){
+  const j=Math.min(5,Math.floor(i/per)),t=(i-j*per)/per,k=ease(t/.355);
+  const it=items[j],old=items[Math.max(0,j-1)], ink=it.ink;
+  if(last!==j){
+    g.paintStage(artwork(it),false,j===0);last=j;
+    it.detail=g.photograph({w:1650,h:924,width:3.45,pitch:-.06,yaw:0});
+  }
+  const bg=c.createLinearGradient(0,0,0,1920),sky=mix(old.sky,it.sky,ease(t/.29));
+  bg.addColorStop(0,sky);bg.addColorStop(.44,'#fafafa');bg.addColorStop(1,sky);
+  c.fillStyle=bg;c.fillRect(0,0,1080,1920);
+  const end=ease((i-per*6)/17),s=i/per;
+  c.fillStyle=ink;type('WRAP LAB',68,144,40,1000,true,320,'left');
+  type('MODEL 3   /   06 SKINS',1012,144,26,700,false,430,'right');
+  for(let b=0;b<6;b++){
+    c.globalAlpha=.18;c.fillRect(68+b*159,174,148,5);
+    c.globalAlpha=1;c.fillRect(68+b*159,174,148*clamp(s-b),5);
+  }
+  c.save();c.globalAlpha=1-clamp(end*2);
+  const enter=ease(t/.18);
+  c.translate(0,30*(1-enter));
+  type(it.title,525,467,216,1000,true,946);
+  type('0'+(j+1)+'   /   '+it.name+'     '+it.caption,540,554,37,650);
+  c.restore();
+  c.globalAlpha=clamp(2*end-1);
+  type('你选哪一款？',540,417,110,950);type('01   —   06',540,541,46,800,true);c.globalAlpha=1;
+  const yaw=.38+.39*Math.cos(s*3.14159+.13),pitch=-.167-.065*Math.sin(s*3.14159+.2);
+  const car=g.photograph({w:1350,h:864,width:5.46-.21*Math.sin(s*Math.PI),yaw,pitch,phase:k});
+  c.drawImage(car,0,550,1080,691);
+  c.save();c.beginPath();c.rect(68,1226,944,347);c.clip();
+  function strip(item,offset){
+    c.fillStyle=item.ink;c.fillRect(68,1226,944,347);
+    c.drawImage(item.detail,-336+offset,821,1720,964);
+  }
+  if(j>0)strip(old,90);
+  c.beginPath();c.rect(68,1226,944*(j?k:1),347);c.clip();strip(it,-90+180*clamp(t));c.restore();
+  c.fillStyle=ink;c.fillRect(68,1622,944,2);
+  if(end>.4)type('上传你的照片，也能做一款。',68,1700,36,750,false,844,'left');
+  else type(['如果把招财猫贴上车呢？','把日出和海浪搬到车门上','今天，开 07 号出发','把山野带回城市','换个角度，看光谱流动','你最喜欢几号？'][j],68,1700,36,750,false,844,'left');
+  c.globalAlpha=.7;
+  type('3D  /  RBLXSupercars · brandonleong28     CC BY 4.0     /     改色演示',68,1762,21,500,false,920,'left');
+  c.globalAlpha=1;
+  c.fillStyle=it.accent;c.beginPath();c.arc(983,1686,18,0,7);c.fill();
+}
+window.draw=frame;
+window.make=async()=>{
+  const chunks=[];let problem;
+  const encoder=new VideoEncoder({output:chunk=>{const a=new Uint8Array(chunk.byteLength);chunk.copyTo(a);chunks.push(a)},error:e=>problem=e});
+  encoder.configure({codec:'avc1.640028',width:1080,height:1920,framerate:fps,bitrate:8500000,avc:{format:'annexb'},latencyMode:'realtime'});
+  last=-1;
+  for(let i=0;i<count;i++){
+    if(problem)throw problem;
+    frame(i);
+    const image=new VideoFrame(screen,{timestamp:Math.round(i*1e6/fps)});
+    encoder.encode(image,{keyFrame:i%per===0});image.close();
+    if(i%10===9)await encoder.flush();
+  }
+  await encoder.flush();encoder.close();window.url=URL.createObjectURL(new Blob(chunks));
+  return [count,chunks.length];
+}
+frame(47);document.title='ready'
+const btn=document.getElementById('export');
+btn.disabled=false;
+btn.onclick=async()=>{
+  btn.disabled=true;btn.textContent='正在渲染…';
+  try{
+    await window.make();
+    const a=document.createElement('a');a.href=window.url;a.download='wrap-lab.h264';a.click();
+    btn.textContent='再次导出';
+  } catch(error){
+    btn.textContent='渲染失败，请检查 WebCodecs 支持';console.error(error);
+  } finally { btn.disabled=false; }
+};
+</script></body></html>

@@ -16,7 +16,24 @@ export const VEHICLES = {
   },
 };
 
+// The Juniper GLB groups the covers, lamp buckets and LEDs under one
+// translucent material. Split by the baked asset's mesh names before caching.
+const juniperLamps = new Map([
+  ['Plane031_Mesh018', 'lamp_cover'],
+  ['Plane037_Mesh023', 'lamp_housing'],
+  ['Plane039_Mesh024', 'signature_led'],
+  ['Plane051_Mesh037', 'lamp_cover'],
+  ['Plane032_Mesh020', 'lamp_housing'],
+  ['Plane052_Mesh038', 'lamp_reflector'],
+  ['Plane053_Mesh039', 'projector_led'],
+]);
+
 function styleJuniperMaterial(mat, role) {
+  // GLTFLoader sets depthWrite=false on BLEND. Opaque parts must also
+  // write depth or wheels and trim drawn later show through the emitters.
+  mat.transparent = false;
+  mat.opacity = 1;
+  mat.depthWrite = true;
   mat.side = THREE.FrontSide;
   if (role === 'wheel_finish') {
     mat.color.set('#282c34');
@@ -31,28 +48,43 @@ function styleJuniperMaterial(mat, role) {
   } else if (role === 'glass') {
     mat.color.set('#0c141d');
     mat.transparent = true;
+    mat.depthWrite = false;
     mat.opacity = 0.72;
     mat.metalness = 0.08;
     mat.roughness = 0.04;
     mat.clearcoat = 1.0;
     mat.clearcoatRoughness = 0.03;
     mat.envMapIntensity = 1.4;
-  } else if (role === 'signature_led') {
-    // Iconic Model Y Juniper full-width front DRL lightbar
-    mat.color.set('#ffffff');
-    mat.emissive = new THREE.Color('#eef6ff');
-    mat.emissiveIntensity = 1.65;
-    mat.roughness = 0.12;
-    mat.transparent = false;
-    mat.opacity = 1;
+  } else if (role === 'lamp_cover') {
+    mat.color.set('#233043');
+    mat.emissive.set(0);
+    mat.metalness = 0.1;
+    mat.roughness = 0.09;
+    mat.clearcoat = 1;
+    mat.clearcoatRoughness = 0.06;
+    mat.transparent = true;
+    mat.opacity = 0.13;
+    mat.depthWrite = false;
+  } else if (role === 'lamp_housing' || role === 'lamp_reflector') {
+    const reflector = role === 'lamp_reflector';
+    mat.color.set(reflector ? '#637184' : '#10141c');
+    mat.emissive.set(0);
+    mat.metalness = reflector ? 0.88 : 0.38;
+    mat.roughness = reflector ? 0.17 : 0.34;
+    mat.envMapIntensity = reflector ? 1.1 : 0.45;
+    mat.side = THREE.DoubleSide;
+  } else if (role === 'signature_led' || role === 'projector_led') {
+    mat.color.set('#d5e4f5');
+    mat.emissive.set('#d6ebff');
+    mat.emissiveIntensity = role === 'projector_led' ? 3.2 : 2.0;
+    mat.roughness = 0.15;
+    mat.side = THREE.DoubleSide;
   } else if (role === 'taillight_led') {
     // Iconic Model Y Juniper indirect full-width rear lightbar
     mat.color.set('#cc1020');
     mat.emissive = new THREE.Color('#eb1528');
     mat.emissiveIntensity = 1.7;
     mat.roughness = 0.18;
-    mat.transparent = false;
-    mat.opacity = 1;
   } else if (role === 'satin_trim') {
     mat.color.set('#1b1e23');
     mat.metalness = 0.22;
@@ -76,15 +108,19 @@ async function loadModelYJuniper() {
   loader.setMeshoptDecoder(MeshoptDecoder);
 
   const gltf = await loader.loadAsync(`${import.meta.env.BASE_URL}models/juniper/model.glb`);
-  gltf.scene.updateMatrixWorld(true);
+  return buildJuniperTemplate(gltf.scene);
+}
+
+export function buildJuniperTemplate(scene) {
+  scene.updateMatrixWorld(true);
 
   const cleanGroup = new THREE.Group();
   const sharedMaterials = new Map();
 
-  gltf.scene.traverse((obj) => {
+  scene.traverse((obj) => {
     if (!obj.isMesh || !obj.geometry) return;
     const origMat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
-    const role = origMat?.name || 'satin_trim';
+    const role = juniperLamps.get(obj.name) ?? origMat?.name ?? 'satin_trim';
 
     // Bake world transform into geometry so canonical local-space coordinates
     // (front = -Z, ground = Y=0, length = 4.79m) align cleanly with Custom Livery projection

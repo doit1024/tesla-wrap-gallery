@@ -1,4 +1,7 @@
 import './style.css';
+import { startLab } from './lab.js';
+import { placementAt } from './liveryProjection.js';
+import { LAYOUTS } from './teslaTemplate.js';
 import { WRAPS, CATEGORY_LABELS } from './wraps.js';
 import { VEHICLES } from './vehicleLoader.js';
 import { initTeslaGallery } from './gallery.js';
@@ -23,10 +26,23 @@ const uploadLabel = document.querySelector('#upload-label');
 const clearLiveryBtn = document.querySelector('#clear-livery-btn');
 const presetGroup = document.querySelector('#livery-presets');
 const projGroup = document.querySelector('#livery-proj');
+const sideGroup = document.querySelector('#decal-sides');
+const layoutSelect = document.querySelector('#template-layout');
+const templateNote = document.querySelector('#template-note');
+const templateOptions = document.querySelector('#template-options');
+const templateLink = document.querySelector('#template-link');
+LAYOUTS.forEach((item, i) => layoutSelect.add(new Option(item.label, String(i))));
 const repeatCheck = document.querySelector('#livery-repeat');
 const finishGroup = document.querySelector('#livery-finish');
 const baseColorInput = document.querySelector('#livery-base-color');
 const baseSwatches = document.querySelector('#base-swatches');
+const placeBtn = document.querySelector('#place-decal');
+function setPlacing(active) {
+  canvas.dataset.placing = String(active);
+  placeBtn.setAttribute('aria-pressed', String(active));
+  placeBtn.textContent = active ? '点车门或机盖 · 取消' : '点选位置';
+}
+placeBtn.addEventListener('click', () => setPlacing(canvas.dataset.placing !== 'true'));
 const resetTransformBtn = document.querySelector('#reset-transform-btn');
 const quickAngles = document.querySelector('#quick-angles');
 
@@ -41,13 +57,15 @@ const valOffsetY = document.querySelector('#val-offset-y');
 const valRotation = document.querySelector('#val-rotation');
 const valOpacity = document.querySelector('#val-opacity');
 
+const initialLab = !location.hash || location.hash.startsWith('#lab');
+let lab;
 const CUSTOM_INDEX = WRAPS.findIndex((w) => w.isCustom);
 let drawerManuallyClosed = false;
 
 function getInitialId() {
   const fromHash = location.hash.replace(/^#/, '');
   if (fromHash && WRAPS.some((w) => w.id === fromHash)) return fromHash;
-  return WRAPS[0].id;
+  return 'custom-livery';
 }
 
 function getInitialVehicle() {
@@ -74,6 +92,22 @@ function syncStudioControls(st) {
   setActiveButton(presetGroup, 'preset', st.presetId || '');
   setActiveButton(projGroup, 'proj', st.projection);
   setActiveButton(finishGroup, 'finish', st.finish);
+  sideGroup.hidden = !st.customFileName || st.projection !== 'side';
+  setActiveButton(sideGroup, 'side', String(st.side));
+  setPlacing(false);
+  placeBtn.hidden = !st.customFileName || st.repeat || !['side', 'top'].includes(st.projection);
+  const template = st.projection === 'template';
+  templateOptions.hidden = !template;
+  layoutSelect.value = String(st.layout);
+  const layout = LAYOUTS[st.layout];
+  templateLink.href = 'https://github.com/teslamotors/custom-wraps/tree/master/' + layout.id;
+  templateNote.textContent = layout.vehicle !== st.vehicle
+    ? '请切换至 ' + VEHICLES[layout.vehicle].label + ' 或选择与当前车型对应的模板。'
+    : '按车身分区近似预览，请上传对应版本的方形 PNG。';
+  repeatCheck.closest('label').style.display = template ? 'none' : '';
+  for (const slider of [slOffsetX, slOffsetY, slRotation, slScale]) {
+    slider.closest('label').style.display = template ? 'none' : '';
+  }
   repeatCheck.checked = Boolean(st.repeat);
   baseColorInput.value = st.baseColor;
 
@@ -125,7 +159,7 @@ function updateWrapHud(wrap, index, total, isGrid = false, isStudio = false) {
   swatchEl.style.background = wrap.swatch;
   nameEl.textContent = wrap.name;
   badgeEl.textContent = CATEGORY_LABELS[wrap.category] || wrap.category;
-  counterEl.textContent = isStudio
+  counterEl.textContent = (isStudio || wrap.isCustom)
     ? '沉浸工坊'
     : `${String(index + 1).padStart(2, '0')} / ${String(total - 1).padStart(2, '0')}`;
   descEl.textContent = wrap.desc;
@@ -140,7 +174,7 @@ function updateWrapHud(wrap, index, total, isGrid = false, isStudio = false) {
   hashTimer = setTimeout(() => {
     const nextHash = `#${wrap.id}`;
     if (location.hash !== nextHash) {
-      history.replaceState(history.state, '', nextHash);
+      if (!document.body.classList.contains('lab')) history.replaceState(history.state, '', nextHash);
     }
   }, 120);
 }
@@ -163,6 +197,7 @@ async function boot() {
     let galleryRef = null;
 
     const handleStudioChange = (isStudio) => {
+      setPlacing(false);
       studioDrawer.hidden = !isStudio;
       if (isStudio) {
         drawerManuallyClosed = false;
@@ -178,17 +213,19 @@ async function boot() {
 
     const handleVehicleChange = (vehicleId, isLoading) => {
       updateVehicleButtons(vehicleId, isLoading);
+      lab?.vehicleChanged(vehicleId,isLoading);
       if (isLoading) {
         const info = VEHICLES[vehicleId];
         loaderEl.innerHTML = `<span class="loader-dot"></span><span>正在加载 ${info?.fullName || vehicleId} 3D 模型…</span>`;
         loaderEl.classList.remove('hidden');
       } else {
         loaderEl.classList.add('hidden');
+        if (galleryRef) syncStudioControls(galleryRef.customLivery.getState());
         const url = new URL(location.href);
         if (vehicleId === 'model-3') url.searchParams.delete('model');
         else url.searchParams.set('model', vehicleId);
         const nextUrl = `${url.pathname}${url.search}${location.hash}`;
-        if (`${location.pathname}${location.search}${location.hash}` !== nextUrl) {
+        if (location.protocol !== 'file:' && `${location.pathname}${location.search}${location.hash}` !== nextUrl) {
           history.replaceState(history.state, '', nextUrl);
         }
       }
@@ -212,6 +249,13 @@ async function boot() {
         }
         updateGridHud(isGrid);
         updateHints(galleryRef?.getStudio() ?? false, isGrid);
+      },
+      onStudioTap: (point, normal) => {
+        if (canvas.dataset.placing !== 'true') return;
+        const patch = placementAt(customLivery.getState(), point, normal);
+        if (!patch) return;
+        customLivery.update(patch);
+        syncStudioControls(customLivery.getState());
       },
       onStudioChange: handleStudioChange,
       onVehicleChange: handleVehicleChange,
@@ -288,6 +332,7 @@ async function boot() {
     });
 
     drawerClose.addEventListener('click', () => {
+      setPlacing(false);
       drawerManuallyClosed = true;
       studioDrawer.hidden = true;
       gallery.setStudioDrawerOpen(false);
@@ -299,6 +344,17 @@ async function boot() {
       try {
         uploadLabel.textContent = '正在应用贴图…';
         await customLivery.loadUserFile(file);
+        const state = customLivery.getState();
+        if (state.projection === 'template') {
+          gallery.setViewAngle(0.36, -0.26);
+          if (LAYOUTS[state.layout].vehicle !== gallery.getVehicle()) {
+            await gallery.setVehicle(LAYOUTS[state.layout].vehicle).catch(() => {
+              loaderEl.classList.add('hidden');
+              updateVehicleButtons(gallery.getVehicle(), false);
+            });
+          }
+        } else if (state.projection === 'top') gallery.setViewAngle(Math.PI / 2, -0.96);
+        else gallery.setViewAngle(state.side > 0 ? Math.PI - 0.12 : 0.12, -0.08);
         syncStudioControls(customLivery.getState());
       } catch (err) {
         uploadLabel.textContent = err.message || '图片加载失败';
@@ -334,7 +390,7 @@ async function boot() {
       syncStudioControls(customLivery.getState());
       // Auto-tilt to hood view when selecting Le Mans top stripes so the user immediately sees them!
       if (presetId === 'lemans-stripes') {
-        gallery.setViewAngle(0.48, -0.68);
+        gallery.setViewAngle(Math.PI / 2, -0.96);
       } else if (presetId === 'cyber-stripe') {
         gallery.setViewAngle(0.28, -0.14);
       }
@@ -350,13 +406,32 @@ async function boot() {
       const btn = e.target.closest('button[data-proj]');
       if (!btn) return;
       const proj = btn.dataset.proj;
+      const state = customLivery.getState();
+      if (proj === state.projection) return;
+      if (proj === 'template' && state.presetId) customLivery.clearImage();
       customLivery.update({
         projection: proj,
+        offsetX: 0,
+        offsetY: 0,
         repeat: proj === 'triplanar',
       });
       syncStudioControls(customLivery.getState());
-      if (proj === 'top') gallery.setViewAngle(0.48, -0.68);
-      else if (proj === 'side') gallery.setViewAngle(0.28, -0.14);
+      if (proj === 'top') gallery.setViewAngle(Math.PI / 2, -0.96);
+      else if (proj === 'side') gallery.setViewAngle(state.side > 0 ? Math.PI - 0.28 : 0.28, -0.14);
+    });
+
+    sideGroup.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-side]');
+      if (!btn) return;
+      const side = Number(btn.dataset.side);
+      customLivery.update({ side });
+      syncStudioControls(customLivery.getState());
+      gallery.setViewAngle(side > 0 ? Math.PI - 0.12 : 0.12, -0.08);
+    });
+
+    layoutSelect.addEventListener('change', () => {
+      customLivery.update({ layout: Number(layoutSelect.value) });
+      syncStudioControls(customLivery.getState());
     });
 
     repeatCheck.addEventListener('change', () => {
@@ -422,15 +497,20 @@ async function boot() {
       const btn = e.target.closest('button[data-angle]');
       if (!btn) return;
       const angle = btn.dataset.angle;
-      if (angle === 'side') gallery.setViewAngle(0.28, -0.14);
-      else if (angle === 'hood') gallery.setViewAngle(0.48, -0.68);
+      if (angle === 'side') {
+        const state = customLivery.getState();
+        const right = state.projection === 'side' && state.side > 0;
+        gallery.setViewAngle(right ? Math.PI - 0.28 : 0.28, -0.14);
+      } else if (angle === 'hood') gallery.setViewAngle(Math.PI / 2, -0.96);
       else if (angle === 'rear') gallery.setViewAngle(-2.45, -0.22);
     });
 
+    lab = startLab({ gallery, initialLab, openEditor: focusCustomAndOpenDrawer,
+      upload: handleFileUpload, current: () => currentWrap });
     window.addEventListener('hashchange', () => {
       const id = location.hash.replace(/^#/, '');
       const idx = WRAPS.findIndex((w) => w.id === id);
-      if (idx !== -1) gallery.goToIndex(idx);
+      if (idx !== -1) { lab.leave(); gallery.goToIndex(idx); }
     });
 
     window.addEventListener('pagehide', () => gallery.pause());

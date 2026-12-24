@@ -1,4 +1,21 @@
-# tesla.gallery — 3D 特斯拉车衣材质展廊
+# WRAP LAB · Tesla Skin Studio
+
+打开首页进入创意展台。可以拖动观察车身、用左右方向键换肤、双击复位。点击「自动演示」会从白车开始循环展示六款车衣，按 Esc 停止。主题链接可用 `#lab-lucky`、`#lab-tidal`、`#lab-apex`、`#lab-ridge`、`#lab-pulse` 和 `#lab-sakura`。
+
+- 「上传图片创作」在本地提取主色，按徽章、竞速或波普版式合成。照片使用居中裁切。点「原图微调」可用原图单独定位，自动版式不随原图进入贴图工坊。
+- 「生成海报」可编辑标题、切换取景并导出 1200 × 1600、1080 × 1920 或 1200 × 1200 PNG。支持分享文件的浏览器还会显示分享按钮。海报不包含编辑界面。图片仅保留在当前页面内存中，请在离开页面前下载。
+- 「贴图工坊」保留透明贴纸和官方模板预览。「车漆展廊」保留原有 19 种预设和网格浏览。直接访问 `#custom-livery` 可打开编辑器。
+- `src/collection.js` 生成原创图案、上传配色与版式，`src/showroom.js` 处理 3D 换肤和拍摄，`src/print.js` 排版海报，`src/lab.js` 连接交互。
+- 按下方步骤生产构建后，在项目根目录运行 `python3 scripts/offline.py` 可生成 `dist/Wrap-Lab.html`，模型与贴图均内嵌，需启用 WebGL 2。网络版请继续使用 `dist/index.html`。
+- 竖屏视频的独立渲染页位于 `scripts/film.html`。在开发服务器访问该页，使用支持 WebCodecs H.264 的浏览器，点击「导出视频流」。将生成的文件用下列命令封装，按渲染帧序写入 24 fps 时间戳。
+
+```bash
+ffmpeg -r 24 -i wrap-lab.h264 -vf 'settb=1/24,setpts=N' -r 24 -c:v libx264 -pix_fmt yuv420p -preset fast -crf 16 -movflags +faststart Wrap-Lab.mp4
+```
+
+这是独立概念演示，未获 Tesla 官方背书。车模作者及授权见下方。Model Y 模型仅限非商业使用。
+
+## tesla.gallery — 3D 特斯拉车衣材质展廊
 
 基于 Vanilla JS + Three.js + Vite 打造的 3D 特斯拉车衣与原厂漆面展示网页，支持 **2024 Model 3 Highland** 与 **2025 Model Y Juniper** 双车型一键切换，以及实时自定义涂装贴图工坊。
 
@@ -42,3 +59,16 @@ bun run build
 
 - **2024 Tesla Model 3 Highland**（`public/models/highland/model.glb`）：开源高精度模型，CC BY 4.0 协议，原作者 RBLXSupercars / brandonleong28，经 `aditano/tesla-studio` 整理。
 - **2025 Tesla Model Y Juniper**（`public/models/juniper/model.glb`）：原作者 [BloxBloger](https://sketchfab.com/BloxBloger)（Sketchfab），CC BY-NC 4.0 协议（非商业用途），详见 `public/models/juniper/CREDITS.md`。
+
+## 贴图与位置校准
+
+进入「自定义贴图」，可在浏览器本地加载图片。
+
+- **普通图案**会按原比例缩放。默认放在前门，宽幅拉花会向两扇门的中间移动。「车身侧面」可选择仅左侧、左右两侧或仅右侧。选「机盖顶面」可从车头方向查看图案。
+- **点选位置**适用于未平铺的普通图片。按下按钮后点车门或机盖即可移动图案中心，点玻璃和车轮不会穿透到背面。拖动用于旋转观察。图片边缘超出目标面板会被裁切，可减小缩放或调整位置。
+- **Tesla 展开图**支持 [Tesla 官方模板](https://github.com/teslamotors/custom-wraps) 中的 2024+ Model 3 标准 / 高级版、性能版，以及 2025+ Model Y 高级版、标准版。方形 PNG 会根据分区和留白尝试识别版本并切换车型。纯黑、局部绘制、满底或修改过留白的图片可能识别不准，可手动选择「Tesla 展开图」和对应版本。车身几何仍采用本项目的两款模型。分区映射仅用于近似预览，无法保证与车机逐像素一致，尤其是轮拱、保险杠、后视镜和跨面板图案。
+- **整车满铺**适合重复纹理。几何迷彩和锻造碳纤维预设会使用这一模式。
+
+模型载入时从两侧、顶部及前后方绘制一次深度图，限制车身投影的可见范围。车门和机盖的定位参数见 `src/liveryProjection.js`，Tesla 模板分区映射见 `src/teslaTemplate.js`。
+
+安装依赖后运行 `node --test tests/*.test.js`，核对两个车型的贴图定位和无效点击过滤，并用 Model Y 原始模型检查前灯、灯腔和贯穿灯带的遮挡。浏览器验收时建议使用透明文字图检查左右方向，用 Tesla 的 Divide 和 Vintage Stripes 示例检查前门、机盖、跨门接缝，再切换车型检查不匹配提示。

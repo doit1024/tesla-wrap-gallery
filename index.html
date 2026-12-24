@@ -4,10 +4,59 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#fafafa" />
-    <title>tesla.gallery — 3D 车衣材质展廊</title>
+    <title>WRAP LAB · Tesla Skin Studio</title>
     <link rel="preload" href="./models/highland/model.glb" as="fetch" crossorigin />
   </head>
-  <body>
+  <body class="lab">
+    <section id="lab" aria-label="创意车衣展台">
+      <div class="lab-head">
+        <div class="lab-brand"><svg viewBox="0 0 48 32" aria-hidden="true"><path fill="currentColor" d="M1 3H11L6 29H0ZM15 3H25L17 29H8ZM29 3H47L28 29H19Z"/></svg>WRAP LAB</div>
+        <div class="lab-models"><button data-model="model-3">Model 3</button><button data-model="model-y">Model Y</button></div>
+        <div class="lab-actions">
+          <button id="paints">车漆展廊</button>
+          <button id="edit">贴图工坊</button>
+          <button class="solid poster-open"><svg viewBox="0 0 24 24"><path d="M3 7h4l2-3h6l2 3h4v13H3Z"/><circle cx="12" cy="13" r="4"/></svg>生成海报</button>
+        </div>
+      </div>
+      <div class="mast" aria-live="polite">
+        <div class="edition"><span id="edition">01</span><i></i><span id="edition-title">招财</span><i></i><span id="edition-sub">幸运小猫</span></div>
+        <h1 id="design-name">LUCKY</h1>
+      </div>
+      <button id="prev" class="round prev" aria-label="上一款"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button>
+      <button id="next" class="round next" aria-label="下一款"><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
+      <div class="lab-base">
+        <div class="lab-tools">
+          <button id="play" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M6 4 20 12 6 20Z" fill="currentColor"/></svg><span>自动演示</span></button>
+          <button id="reset-cam" title="重置视角"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 2-6L3 9M3 3v6h6"/></svg><span>复位</span></button>
+        </div>
+        <div id="themes" aria-label="原创主题"></div>
+        <div class="make">
+          <button id="create" class="solid"><svg viewBox="0 0 24 24"><path d="M12 16V3M6 9l6-6 6 6M4 15v5h16v-5"/></svg>上传图片创作</button>
+          <input id="photo" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden>
+        </div>
+      </div>
+      <div id="personal" hidden><button id="originals">← 原创系列</button><button data-style="0">徽章</button><button data-style="1">竞速</button><button data-style="2">波普</button><button id="refine">原图微调 ↗</button></div>
+      <div class="lab-hint">拖动旋转　·　滚轮缩放　·　双击复位</div>
+    </section>
+    <nav id="back-lab"><button id="home">↖ 创意展台</button><button class="poster-open">生成海报</button></nav>
+    <dialog id="print">
+      <div class="print-layout">
+        <div class="proof"><img id="preview" alt="车衣海报预览"></div>
+        <div class="print-options">
+          <button id="close-print" aria-label="关闭海报">✕</button>
+          <small>WRAP LAB　 /　 PRINT</small>
+          <h2>我的车衣海报</h2>
+          <label for="print-title">海报标题</label>
+          <input id="print-title" type="text" maxlength="18">
+          <div class="ratio"><button data-format="portrait">3:4 竖版</button><button data-format="story">9:16 全屏</button><button data-format="square">1:1 方形</button></div>
+          <button id="view-print">切换拍摄角度 ↻</button>
+          <a id="save-print" download="wrap-lab.png">下载 PNG</a>
+          <button id="share-print" hidden>系统分享</button>
+          <small id="dimensions"></small>
+        </div>
+      </div>
+    </dialog>
+    <div id="lab-toast" role="status" hidden></div>
     <header class="top-bar">
       <div class="brand-group">
         <a class="brand" href="#stealth-grey">tesla.gallery</a>
@@ -64,7 +113,7 @@
         <div class="drawer-header">
           <div>
             <div class="drawer-title">自定义彩绘工坊</div>
-            <div class="drawer-sub">上传 PNG/JPG 实时贴图 · 保留物理车漆反光</div>
+            <div class="drawer-sub">支持普通图片和 Tesla 官方展开图 PNG</div>
           </div>
           <button type="button" class="drawer-close" id="drawer-close" aria-label="收起面板">
             ✕
@@ -107,10 +156,21 @@
                 <span>平铺重复</span>
               </label>
             </div>
-            <div class="seg-grid cols-3" id="livery-proj">
-              <button type="button" class="seg-btn active" data-proj="side">车身两侧</button>
+            <div class="seg-grid cols-2" id="livery-proj">
+              <button type="button" class="seg-btn active" data-proj="side">车身侧面</button>
               <button type="button" class="seg-btn" data-proj="top">机盖顶面</button>
               <button type="button" class="seg-btn" data-proj="triplanar">整车满铺</button>
+              <button type="button" class="seg-btn" data-proj="template">Tesla 展开图</button>
+            </div>
+            <div class="seg-grid cols-3" id="decal-sides" role="group" aria-label="贴图侧面" hidden>
+              <button type="button" class="seg-btn" data-side="-1">仅左侧</button>
+              <button type="button" class="seg-btn" data-side="0">左右两侧</button>
+              <button type="button" class="seg-btn" data-side="1">仅右侧</button>
+            </div>
+            <div id="template-options" hidden>
+              <select id="template-layout" class="seg-btn" aria-label="Tesla 模板版本"></select>
+              <a id="template-link" class="text-btn" target="_blank" rel="noopener">官方模板 ↗</a>
+              <div id="template-note" class="drawer-sub" role="status"></div>
             </div>
           </div>
 
@@ -145,22 +205,23 @@
           <div class="control-block">
             <div class="block-label">
               <span>位置与尺寸微调</span>
+              <button type="button" id="place-decal" class="text-btn" aria-pressed="false" hidden>点选位置</button>
               <button type="button" class="text-btn" id="reset-transform-btn">重置</button>
             </div>
             <div class="slider-group">
               <label class="slider-row">
                 <span>缩放</span>
-                <input type="range" id="sl-scale" min="0.25" max="3.0" step="0.02" value="1.0" />
+                <input type="range" id="sl-scale" min="0.25" max="3.0" step="0.01" value="1.0" />
                 <output id="val-scale">1.00×</output>
               </label>
               <label class="slider-row">
                 <span>水平</span>
-                <input type="range" id="sl-offset-x" min="-0.6" max="0.6" step="0.01" value="0" />
+                <input type="range" id="sl-offset-x" min="-0.6" max="0.6" step="0.001" value="0" />
                 <output id="val-offset-x">0%</output>
               </label>
               <label class="slider-row">
                 <span>垂直</span>
-                <input type="range" id="sl-offset-y" min="-0.6" max="0.6" step="0.01" value="0" />
+                <input type="range" id="sl-offset-y" min="-0.6" max="0.6" step="0.001" value="0" />
                 <output id="val-offset-y">0%</output>
               </label>
               <label class="slider-row">

@@ -1,3 +1,4 @@
+import { createShowroom } from './showroom.js';
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -81,6 +82,7 @@ export async function initTeslaGallery(
     onGridChange,
     onStudioChange,
     onVehicleChange,
+    onStudioTap,
     initialId,
     initialVehicle = 'model-3',
   }
@@ -93,6 +95,7 @@ export async function initTeslaGallery(
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias: true,
+    alpha: true,
     powerPreference: 'high-performance',
   });
   const isCompact = matchMedia('(max-width: 760px)').matches;
@@ -144,6 +147,7 @@ export async function initTeslaGallery(
   const customLivery = createCustomLiveryController(() => {
     if (customLiveryReady) requestRender();
   });
+  const stage = createShowroom(renderer, scene, customLivery);
   const wrapMaterials = wraps.map((w) =>
     w.isCustom ? customLivery.material : createWrapMaterial(w)
   );
@@ -193,6 +197,8 @@ export async function initTeslaGallery(
   let shadowScaleZ = 2.4;
 
   function mountVehicleTemplate(template) {
+    customLivery.setVehicle(renderer, template);
+    stage.mount(template);
     carBottomY = template.bottomOffsetY;
     shadowScaleX = Math.max(template.size.z, template.size.x) * 1.12;
     shadowScaleZ = Math.min(template.size.z, template.size.x) * 1.16;
@@ -571,9 +577,10 @@ export async function initTeslaGallery(
       }
     }
 
-    renderFrame();
+    const sweeping = stage.enabled && stage.pose(now,orbitYaw,orbitPitch,studioZoom);
+    if (!stage.enabled) renderFrame();
 
-    const stillMoving =
+    const stillMoving = sweeping ||
       ((!drag || drag.axis !== 'y') && (activePos !== targetPos || velocity !== 0)) ||
       orbitYaw !== targetOrbitYaw ||
       orbitPitch !== targetOrbitPitch ||
@@ -733,7 +740,7 @@ export async function initTeslaGallery(
     requestRender();
   }
 
-  function pickCarAt(clientX, clientY) {
+  function firstHit(clientX, clientY) {
     const rect = canvas.getBoundingClientRect();
     pointerNdc.set(
       ((clientX - rect.left) / rect.width) * 2 - 1,
@@ -741,9 +748,11 @@ export async function initTeslaGallery(
     );
     raycaster.setFromCamera(pointerNdc, camera);
     const visibleCars = cars.filter((c) => c.visible);
-    const hits = raycaster.intersectObjects(visibleCars, true);
-    if (!hits.length) return -1;
-    let obj = hits[0].object;
+    return raycaster.intersectObjects(visibleCars, true)[0];
+  }
+
+  function pickCarAt(clientX, clientY) {
+    let obj = firstHit(clientX, clientY)?.object;
     while (obj && obj.userData.carIndex === undefined) obj = obj.parent;
     return obj?.userData.carIndex ?? -1;
   }
@@ -855,7 +864,8 @@ export async function initTeslaGallery(
 
   // Keyboard navigation
   document.addEventListener('keydown', (e) => {
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.metaKey || e.ctrlKey || e.altKey || document.querySelector('dialog[open]')) return;
+    if (stage.enabled && e.key === 'Escape') return;
     if (e.key === 'Escape' && isStudioMode) {
       e.preventDefault();
       setStudio(false);
@@ -1028,7 +1038,12 @@ export async function initTeslaGallery(
       Math.hypot(e.clientY - prev.startY, e.clientX - prev.startX)
     );
 
-    if (!isStudioMode && !canceled && totalDist < 7) {
+    if (isStudioMode && !isGridMode && !canceled && totalDist < 7) {
+      const hit = firstHit(e.clientX, e.clientY);
+      if (hit?.object.material === customLivery.material) {
+        onStudioTap?.(hit.object.worldToLocal(hit.point), hit.normal ?? hit.face.normal);
+      }
+    } else if (!isStudioMode && !canceled && totalDist < 7) {
       const idx = pickCarAt(e.clientX, e.clientY);
       if (idx !== -1) {
         goToIndex(idx);
@@ -1100,7 +1115,7 @@ export async function initTeslaGallery(
   });
 
   customLiveryReady = true;
-  new ResizeObserver(handleResize).observe(canvas.parentElement);
+  new ResizeObserver(handleResize).observe(canvas);
   handleResize();
   renderFrame();
 
@@ -1137,6 +1152,25 @@ export async function initTeslaGallery(
     goToIndex,
     setViewAngle,
     customLivery,
+    showStage(enable) {
+      stage.enabled=enable;
+      if(enable){
+        if(!isStudioMode)setStudio(true);
+        targetStudioZoom=1;
+        setViewAngle(.43,-.17);
+      }
+      requestRender();
+    },
+    paintStage(canvas,animate=true,fromWhite=false) {
+      stage.setArtwork(canvas,animate && !reducedMotion.matches,fromWhite);
+      requestRender();
+    },
+    photograph(opts) {
+      const idx = isStudioMode ? CUSTOM_INDEX : wrapIndex(Math.round(activePos), PRESET_COUNT);
+      const material = stage.enabled ? undefined : wrapMaterials[idx];
+      try { return stage.capture({ ...opts, material }); }
+      finally { requestRender(); }
+    },
     pause,
     resume,
     getGrid: () => isGridMode,

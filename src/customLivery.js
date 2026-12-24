@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { createShellDepth, projectionFrame } from './liveryProjection.js';
+import { LAYOUTS, detectLayout, templateShader } from './teslaTemplate.js';
 
 export const FINISH_PRESETS = {
   gloss: {
@@ -45,6 +47,7 @@ export const PROJECTION_MODES = {
   side: 0,
   top: 1,
   triplanar: 2,
+  template: 3,
 };
 
 /**
@@ -290,16 +293,21 @@ function makeEmptyTexture() {
  * Creates a live-updatable MeshPhysicalMaterial + controller for custom liveries & user uploads.
  * Projects artwork using canonical local-space coordinates (independent of messy Sketchfab UVs):
  * - Mode 0 (side): side-profile orthogonal projection with automatic left/right mirroring
- * - Mode 1 (top): top-down projection across hood, roof pillars & rear deck
- * - Mode 2 (triplanar): smooth 3-axis seamless projection across the entire vehicle
+ * - Mode 1 (top): hood decal or full-length racing stripes
+ * - Mode 2 (triplanar): three-axis tiling across exposed bodywork
+ * - Mode 3 (template): approximate Tesla Paint Shop panel layout
  */
 export function createCustomLiveryController(onChange = () => {}) {
   const emptyTex = makeEmptyTexture();
+  const shell = createShellDepth();
   let currentTex = null;
 
   const state = {
     presetId: 'cyber-stripe',
     customFileName: null,
+    vehicle: 'model-3',
+    side: 0,
+    layout: 0,
     projection: 'side',
     baseColor: '#e8ecf2',
     finish: 'gloss',
@@ -313,6 +321,12 @@ export function createCustomLiveryController(onChange = () => {}) {
   };
 
   const uniforms = {
+    uDecalSide: { value: 0 },
+    uLayout: { value: 0 },
+    uShellDepth: { value: shell.texture },
+    uPanel: { value: new THREE.Vector4() },
+    uFrame: { value: new THREE.Vector3() },
+    uRacing: { value: false },
     uLiveryMap: { value: emptyTex },
     uHasMap: { value: 0.0 },
     uProjMode: { value: 0 },
@@ -329,7 +343,7 @@ export function createCustomLiveryController(onChange = () => {}) {
     ...FINISH_PRESETS.gloss,
   });
 
-  mat.customProgramCacheKey = () => 'tesla-custom-livery-v1';
+  mat.customProgramCacheKey = () => 'tesla-custom-livery-v2';
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
 
@@ -351,6 +365,11 @@ export function createCustomLiveryController(onChange = () => {}) {
       .replace(
         '#include <common>',
         `#include <common>
+        uniform float uDecalSide;
+        uniform sampler2D uShellDepth;
+        uniform vec4 uPanel; // belt height, outer width, hood centre Z and minimum height
+        uniform vec3 uFrame; // projection centre and fitted image height
+        uniform bool uRacing;
         uniform sampler2D uLiveryMap;
         uniform float uHasMap;
         uniform float uProjMode;
@@ -363,30 +382,30 @@ export function createCustomLiveryController(onChange = () => {}) {
         varying vec3 vCarLocalPos;
         varying vec3 vCarLocalNormal;
 
-        vec2 liveryTransformUv(vec2 baseUv, float regionAspect) {
-          vec2 uv = baseUv - 0.5 - uOffset;
-          float c = cos(uRotation);
-          float s = sin(uRotation);
-          // Rotate in metric-square space so non-square logos stay distortion-free
-          uv.x *= regionAspect;
-          uv = mat2(c, -s, s, c) * uv;
-          uv /= max(0.08, uScale);
-          uv.x /= max(0.08, uAspect);
-          return uv + 0.5;
+        ${templateShader}
+
+        // Atlas camera depth runs from 3 to -3 metres relative to the model centre.
+        float visiblePaint(vec2 tileCenter, vec2 plane, float distanceOut) {
+          vec2 uv = tileCenter + plane / vec2(10.0, 5.0);
+          float first = 3.0 - texture2D(uShellDepth, uv).r * 6.0;
+          return 1.0 - smoothstep(0.010, 0.024, first - distanceOut);
         }
 
-        vec4 sampleLiveryClamped(vec2 uv) {
-          if (uRepeat > 0.5) {
-            return texture2D(uLiveryMap, fract(uv));
-          }
-          if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
-            return vec4(0.0);
-          }
-          // Soft 1.5% anti-aliased border feather to avoid hard edge artifacts
-          float edge = smoothstep(0.0, 0.012, uv.x) * smoothstep(0.0, 0.012, 1.0 - uv.x)
-                     * smoothstep(0.0, 0.012, uv.y) * smoothstep(0.0, 0.012, 1.0 - uv.y);
+        vec2 liveryUv(vec2 delta) {
+          float c = cos(uRotation);
+          float s = sin(uRotation);
+          vec2 uv = mat2(c, -s, s, c) * delta / uScale;
+          return uv / vec2(uAspect, 1.0) + 0.5;
+        }
+
+        vec4 sampleLivery(vec2 delta) {
+          vec2 uv = liveryUv(delta);
           vec4 col = texture2D(uLiveryMap, uv);
-          col.a *= edge;
+          if (uRepeat < 0.5) {
+            vec2 edge = min(uv, 1.0 - uv);
+            vec2 fade = smoothstep(vec2(0.0), max(fwidth(uv), vec2(0.0001)), edge);
+            col.a *= fade.x * fade.y;
+          }
           return col;
         }`
       )
@@ -395,43 +414,65 @@ export function createCustomLiveryController(onChange = () => {}) {
         `#include <color_fragment>
         if (uHasMap > 0.5) {
           vec3 n = normalize(vCarLocalNormal);
-          vec3 an = abs(n);
-          vec4 liverySample = vec4(0.0);
+          vec3 p = vCarLocalPos;
+          float side = p.x < 0.0 ? -1.0 : 1.0;
+          float end = p.z < 0.0 ? -1.0 : 1.0;
+          vec3 q = p - vec3(0.0, 0.8, 0.0);
+          float sideDepth = visiblePaint(vec2(0.5 + 0.25 * side, 0.75),
+                                         vec2(-side * p.z, q.y), abs(p.x));
+          float topDepth = visiblePaint(vec2(0.25, 0.25), p.zx, q.y);
+          // The supplied meshes share paint with the black B-pillar trim.
+          bool pillar = p.y > uPanel.x + 0.07 && p.y < uPanel.x + 0.45
+                     && p.z > 0.0 && p.z < 0.50 && abs(p.x) < 0.88;
+          bool interior = abs(p.x) < 0.67 && p.z > -1.15 && p.z < 1.42
+                       && p.y > uPanel.x - 0.09;
+          if (pillar || interior) diffuseColor.rgb = vec3(0.012);
+          vec4 liverySample;
 
           if (uProjMode < 0.5) {
-            // Mode 0: Side profile projection (text & graphics read left-to-right on BOTH doors!)
-            // Canonical Highland spans z in [-2.36, 2.36] (front = -Z), y in [0.0, 1.44]
-            float sideMask = smoothstep(0.30, 0.62, an.x);
-            float u = n.x >= 0.0
-              ? (2.36 - vCarLocalPos.z) / 4.72
-              : (vCarLocalPos.z + 2.36) / 4.72;
-            float v = (vCarLocalPos.y - 0.10) / 1.18;
-            vec2 uv = liveryTransformUv(vec2(u, v), 4.72 / 1.18);
-            liverySample = sampleLiveryClamped(uv);
-            liverySample.a *= sideMask;
+            // The two doors share a physical anchor. Only the artwork's reading
+            // direction changes across the car, never the anchor or the offsets.
+            vec2 delta = (p.zy - uFrame.xy) * vec2(-side, 1.0);
+            liverySample = sampleLivery(delta / uFrame.z);
+            if (side * uDecalSide < 0.0) liverySample.a = 0.0;
+            float outer = smoothstep(uPanel.y - 0.23, uPanel.y - 0.16, abs(p.x))
+                        * (1.0 - smoothstep(uPanel.y, uPanel.y + 0.015, abs(p.x)));
+            float belt = uPanel.x + 0.045 * p.z;
+            float belowWindows = 1.0 - smoothstep(belt - 0.015, belt, p.y);
+            liverySample.a *= sideDepth * outer * belowWindows * smoothstep(0.32, 0.64, side * n.x);
           } else if (uProjMode < 1.5) {
-            // Mode 1: Top projection (hood, roof edges, rear deck)
-            float topMask = smoothstep(0.35, 0.68, n.y);
-            float u = (vCarLocalPos.x + 0.94) / 1.88;
-            float v = (-vCarLocalPos.z + 2.36) / 4.72;
-            vec2 uv = liveryTransformUv(vec2(u, v), 1.88 / 4.72);
-            liverySample = sampleLiveryClamped(uv);
-            liverySample.a *= topMask;
+            // Upright from the front of the car. Only the racing preset runs
+            // over the whole length, including the rear deck.
+            vec2 delta = (p.xz - uFrame.xy) * vec2(-1.0, 1.0);
+            liverySample = sampleLivery(delta / uFrame.z);
+            float hood = (1.0 - smoothstep(0.49, 0.52, abs(p.z - uPanel.z)))
+                       * (1.0 - smoothstep(0.61, 0.67, abs(p.x)));
+            liverySample.a *= topDepth * smoothstep(0.45, 0.72, n.y)
+                            * smoothstep(uPanel.w, uPanel.w + 0.04, p.y)
+                            * (uRacing ? 1.0 : hood);
           } else {
-            // Mode 2: Full-body Tri-planar seamless projection
-            vec3 w = pow(an, vec3(4.0));
-            w /= max(0.0001, w.x + w.y + w.z);
-            float tileUnit = 1.75;
-            vec2 uvX = liveryTransformUv(vec2(vCarLocalPos.z, vCarLocalPos.y) / tileUnit + 0.5, 1.0);
-            vec2 uvY = liveryTransformUv(vec2(vCarLocalPos.x, -vCarLocalPos.z) / tileUnit + 0.5, 1.0);
-            vec2 uvZ = liveryTransformUv(vec2(vCarLocalPos.x, vCarLocalPos.y) / tileUnit + 0.5, 1.0);
-            vec4 cX = sampleLiveryClamped(uvX);
-            vec4 cY = sampleLiveryClamped(uvY);
-            vec4 cZ = sampleLiveryClamped(uvZ);
-            liverySample = cX * w.x + cY * w.y + cZ * w.z;
+            float endDepth = visiblePaint(vec2(0.75 + 0.125 * end, 0.25),
+                                          vec2(end * p.x, q.y), abs(p.z));
+            float shell = max(max(sideDepth, topDepth), endDepth);
+            if (uProjMode > 2.5) {
+              vec2 uv = templatePixel(p, n) / 512.0;
+              // Adjacent islands must not bleed together at sharp UV seams.
+              liverySample = textureLod(uLiveryMap, vec2(uv.x, 1.0-uv.y), 0.0);
+              liverySample.a *= shell;
+            } else {
+              vec3 w = pow(abs(n), vec3(4.0));
+              w /= max(0.0001, w.x + w.y + w.z);
+              vec4 cx = sampleLivery(vec2(-side * p.z, q.y) / 1.75 - uOffset);
+              vec4 cy = sampleLivery(vec2(-p.x, p.z) / 1.75 - uOffset);
+              vec4 cz = sampleLivery(vec2(end * p.x, q.y) / 1.75 - uOffset);
+              vec3 contrib = w * vec3(cx.a, cy.a, cz.a);
+              float alpha = dot(contrib, vec3(1.0));
+              vec3 rgb = (cx.rgb * contrib.x + cy.rgb * contrib.y + cz.rgb * contrib.z);
+              liverySample = vec4(rgb / max(alpha, 0.0001), alpha * shell);
+            }
           }
 
-          float blendAlpha = clamp(liverySample.a * uOpacity, 0.0, 1.0);
+          float blendAlpha = (pillar || interior) ? 0.0 : clamp(liverySample.a * uOpacity, 0.0, 1.0);
           diffuseColor.rgb = mix(diffuseColor.rgb, liverySample.rgb, blendAlpha);
         }`
       );
@@ -444,8 +485,6 @@ export function createCustomLiveryController(onChange = () => {}) {
     currentTex = tex;
     if (tex) {
       tex.colorSpace = THREE.SRGBColorSpace;
-      tex.wrapS = THREE.RepeatWrapping;
-      tex.wrapT = THREE.RepeatWrapping;
       tex.anisotropy = 4;
       tex.needsUpdate = true;
       uniforms.uLiveryMap.value = tex;
@@ -458,7 +497,33 @@ export function createCustomLiveryController(onChange = () => {}) {
     }
   }
 
+  function syncFrame() {
+    const { panel, center, imageHeight, racing } = projectionFrame(state.vehicle, state);
+    uniforms.uPanel.value.set(panel.belt, panel.maxX, panel.hoodZ, panel.hoodY);
+    uniforms.uFrame.value.set(...center, imageHeight);
+    uniforms.uRacing.value = racing;
+    uniforms.uLayout.value = state.layout;
+    uniforms.uDecalSide.value = state.side;
+    const mismatch = state.projection === 'template' && LAYOUTS[state.layout].vehicle !== state.vehicle;
+    uniforms.uHasMap.value = currentTex && !mismatch ? 1 : 0;
+  }
+
+  function setVehicle(renderer, template) {
+    state.vehicle = template.id;
+    if (state.projection !== 'template' || !state.customFileName) {
+      state.layout = LAYOUTS.findIndex(item => item.vehicle === state.vehicle);
+    }
+    shell.render(renderer, template.root);
+    syncFrame();
+  }
+
   function syncUniforms() {
+    syncFrame();
+    const wrap = state.repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+    if (currentTex && currentTex.wrapS !== wrap) {
+      currentTex.wrapS = currentTex.wrapT = wrap;
+      currentTex.needsUpdate = true;
+    }
     uniforms.uProjMode.value = PROJECTION_MODES[state.projection] ?? 0;
     uniforms.uScale.value = state.scale;
     uniforms.uOffset.value.set(state.offsetX, state.offsetY);
@@ -489,6 +554,7 @@ export function createCustomLiveryController(onChange = () => {}) {
     state.presetId = presetId;
     state.customFileName = null;
     state.projection = preset.projection;
+    state.side = 0;
     state.baseColor = preset.baseColor;
     state.finish = preset.finish;
     state.scale = preset.scale;
@@ -514,8 +580,20 @@ export function createCustomLiveryController(onChange = () => {}) {
       tex.needsUpdate = true;
       const w = img.naturalWidth || img.width || 1024;
       const h = img.naturalHeight || img.height || 1024;
+      const wasPreset = Boolean(state.presetId);
+      const detected = file.type === 'image/png' ? detectLayout(img) : -1;
+      const replacingTemplate = state.projection === 'template' && state.customFileName;
       state.presetId = null;
       state.customFileName = file.name;
+      if (detected >= 0) {
+        state.layout = detected;
+        state.projection = 'template';
+      } else if (state.projection === 'template' && (replacingTemplate || w !== h || file.type !== 'image/png')) {
+        state.projection = 'side';
+      } else if (state.projection === 'triplanar' && wasPreset) {
+        state.projection = 'side';
+      }
+      state.repeat = state.projection === 'triplanar' && state.repeat;
       state.scale = 1.0;
       state.offsetX = 0.0;
       state.offsetY = 0.0;
@@ -549,11 +627,12 @@ export function createCustomLiveryController(onChange = () => {}) {
     syncUniforms();
   }
 
-  // Initialize with the sleek Cyber Stripe side livery so the 16th car shines out of the box
   applyPreset('cyber-stripe');
 
   return {
     material: mat,
+    shellDepth: shell.texture,
+    setVehicle,
     getState: () => ({ ...state }),
     applyPreset,
     loadUserFile,

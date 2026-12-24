@@ -381,6 +381,10 @@ canvas[data-view="grid"] {
   gap: 5px;
 }
 
+.seg-grid[hidden] {
+  display: none;
+}
+
 .seg-grid.cols-2 {
   grid-template-columns: repeat(2, 1fr);
 }
@@ -646,4 +650,13 @@ canvas[data-view="grid"] {
   .loader {
     transition: none;
   }
+}
+
+canvas[data-placing="true"] {
+  cursor: crosshair;
+}
+
+#place-decal {
+  color: #155ac6;
+  font-weight: 600;
 }
