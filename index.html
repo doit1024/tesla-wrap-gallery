@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#fafafa" />
+    <title>tesla.gallery — 3D 车衣材质展廊</title>
+    <link rel="preload" href="./models/highland/model.glb" as="fetch" crossorigin />
+  </head>
+  <body>
+    <header class="top-bar">
+      <div class="brand-group">
+        <a class="brand" href="#stealth-grey">tesla.gallery</a>
+        <div class="model-switch" id="model-switch" role="group" aria-label="切换特斯拉车型">
+          <button type="button" class="model-btn active" data-vehicle="model-3">Model 3</button>
+          <button type="button" class="model-btn" data-vehicle="model-y">Model Y</button>
+        </div>
+      </div>
+      <nav class="filter-pills" id="filter-pills" aria-label="车衣材质分类">
+        <button type="button" class="pill" data-category="all">全部 (20)</button>
+        <button type="button" class="pill active" data-category="oem">原厂车漆</button>
+        <button type="button" class="pill" data-category="gloss">纯色亮光</button>
+        <button type="button" class="pill" data-category="matte">哑光缎面</button>
+        <button type="button" class="pill" data-category="liquid">液态金属</button>
+        <button type="button" class="pill" data-category="chameleon">变色龙</button>
+        <button type="button" class="pill pill-studio" data-category="custom" id="studio-trigger">
+          ✦ 自定义贴图
+        </button>
+      </nav>
+      <button
+        id="view-toggle"
+        class="view-toggle"
+        type="button"
+        aria-label="切换全局网格视图"
+        aria-pressed="false"
+        title="网格视图"
+        disabled
+      >
+        <svg class="grid-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="4" y="4" width="6" height="6" rx="1" />
+          <rect x="14" y="4" width="6" height="6" rx="1" />
+          <rect x="4" y="14" width="6" height="6" rx="1" />
+          <rect x="14" y="14" width="6" height="6" rx="1" />
+        </svg>
+        <svg class="focus-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="2" y="6" width="20" height="12" rx="2" />
+        </svg>
+      </button>
+    </header>
+
+    <main aria-label="Tesla 3D Wrap Gallery">
+      <canvas
+        id="gallery"
+        tabindex="0"
+        aria-label="3D 特斯拉车衣展廊。上下滚动切换车衣，左右拖拽 360° 观察材质反光。"
+      ></canvas>
+      <div class="loader" id="loader" aria-live="polite">
+        <span class="loader-dot"></span>
+        <span>正在加载 2024 Tesla Model 3 Highland 模型…</span>
+      </div>
+
+      <!-- Custom Livery & Upload Studio Drawer -->
+      <aside class="studio-drawer" id="studio-drawer" aria-label="自定义彩绘与贴图上传面板" hidden>
+        <div class="drawer-header">
+          <div>
+            <div class="drawer-title">自定义彩绘工坊</div>
+            <div class="drawer-sub">上传 PNG/JPG 实时贴图 · 保留物理车漆反光</div>
+          </div>
+          <button type="button" class="drawer-close" id="drawer-close" aria-label="收起面板">
+            ✕
+          </button>
+        </div>
+
+        <div class="drawer-body">
+          <!-- Upload Dropzone -->
+          <label class="upload-zone" id="upload-zone" for="livery-file-input">
+            <input
+              type="file"
+              id="livery-file-input"
+              accept="image/png,image/jpeg,image/webp,image/svg+xml"
+              hidden
+            />
+            <span class="upload-icon">↑</span>
+            <span class="upload-text" id="upload-label">点击或拖拽上传贴图（支持透明 PNG）</span>
+          </label>
+
+          <!-- Built-in Livery Presets -->
+          <div class="control-block">
+            <div class="block-label">
+              <span>示例拉花 / 涂装</span>
+              <button type="button" class="text-btn" id="clear-livery-btn">清空图案</button>
+            </div>
+            <div class="seg-grid cols-2" id="livery-presets">
+              <button type="button" class="seg-btn active" data-preset="cyber-stripe">赛博拉花</button>
+              <button type="button" class="seg-btn" data-preset="lemans-stripes">勒芒条纹</button>
+              <button type="button" class="seg-btn" data-preset="urban-camo">几何迷彩</button>
+              <button type="button" class="seg-btn" data-preset="forged-carbon">锻造碳纤</button>
+            </div>
+          </div>
+
+          <!-- Projection Mode -->
+          <div class="control-block">
+            <div class="block-label">
+              <span>投影贴合方式</span>
+              <label class="inline-check">
+                <input type="checkbox" id="livery-repeat" />
+                <span>平铺重复</span>
+              </label>
+            </div>
+            <div class="seg-grid cols-3" id="livery-proj">
+              <button type="button" class="seg-btn active" data-proj="side">车身两侧</button>
+              <button type="button" class="seg-btn" data-proj="top">机盖顶面</button>
+              <button type="button" class="seg-btn" data-proj="triplanar">整车满铺</button>
+            </div>
+          </div>
+
+          <!-- Surface Finish -->
+          <div class="control-block">
+            <div class="block-label"><span>表面膜层工艺</span></div>
+            <div class="seg-grid cols-2" id="livery-finish">
+              <button type="button" class="seg-btn active" data-finish="gloss">亮光清漆</button>
+              <button type="button" class="seg-btn" data-finish="matte">哑光缎面</button>
+              <button type="button" class="seg-btn" data-finish="liquid">液态金属</button>
+              <button type="button" class="seg-btn" data-finish="iridescent">虹彩珠光</button>
+            </div>
+          </div>
+
+          <!-- Base Paint Color -->
+          <div class="control-block">
+            <div class="block-label"><span>车衣底漆颜色</span></div>
+            <div class="color-row">
+              <input type="color" id="livery-base-color" value="#e8ecf2" aria-label="选择底漆颜色" />
+              <div class="swatch-row" id="base-swatches">
+                <button type="button" class="color-dot" data-color="#e8ecf2" style="background:#e8ecf2" title="珍珠白"></button>
+                <button type="button" class="color-dot" data-color="#17191d" style="background:#17191d" title="曜石黑"></button>
+                <button type="button" class="color-dot" data-color="#9e0c18" style="background:#9e0c18" title="烈焰红"></button>
+                <button type="button" class="color-dot" data-color="#122952" style="background:#122952" title="午夜蓝"></button>
+                <button type="button" class="color-dot" data-color="#c8d0d8" style="background:#c8d0d8" title="液态银"></button>
+                <button type="button" class="color-dot" data-color="#e5b80b" style="background:#e5b80b" title="竞速黄"></button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Transform Sliders -->
+          <div class="control-block">
+            <div class="block-label">
+              <span>位置与尺寸微调</span>
+              <button type="button" class="text-btn" id="reset-transform-btn">重置</button>
+            </div>
+            <div class="slider-group">
+              <label class="slider-row">
+                <span>缩放</span>
+                <input type="range" id="sl-scale" min="0.25" max="3.0" step="0.02" value="1.0" />
+                <output id="val-scale">1.00×</output>
+              </label>
+              <label class="slider-row">
+                <span>水平</span>
+                <input type="range" id="sl-offset-x" min="-0.6" max="0.6" step="0.01" value="0" />
+                <output id="val-offset-x">0%</output>
+              </label>
+              <label class="slider-row">
+                <span>垂直</span>
+                <input type="range" id="sl-offset-y" min="-0.6" max="0.6" step="0.01" value="0" />
+                <output id="val-offset-y">0%</output>
+              </label>
+              <label class="slider-row">
+                <span>旋转</span>
+                <input type="range" id="sl-rotation" min="-180" max="180" step="1" value="0" />
+                <output id="val-rotation">0°</output>
+              </label>
+              <label class="slider-row">
+                <span>浓度</span>
+                <input type="range" id="sl-opacity" min="0" max="1" step="0.02" value="1" />
+                <output id="val-opacity">100%</output>
+              </label>
+            </div>
+          </div>
+
+          <!-- Quick Inspection Camera Angles -->
+          <div class="control-block">
+            <div class="block-label"><span>快速观察角度</span></div>
+            <div class="seg-grid cols-3" id="quick-angles">
+              <button type="button" class="seg-btn" data-angle="side">侧视 3/4</button>
+              <button type="button" class="seg-btn" data-angle="hood">机盖俯视</button>
+              <button type="button" class="seg-btn" data-angle="rear">车尾 3/4</button>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </main>
+
+    <footer class="bottom-bar">
+      <div class="wrap-meta" id="wrap-meta">
+        <span class="wrap-swatch" id="wrap-swatch"></span>
+        <div class="wrap-text">
+          <div class="wrap-title-row">
+            <span class="wrap-name" id="wrap-name">Ultra Red 烈焰红</span>
+            <span class="wrap-badge" id="wrap-badge">纯色亮光</span>
+            <span class="wrap-counter" id="wrap-counter">01 / 16</span>
+          </div>
+          <p class="wrap-desc" id="wrap-desc">高饱和深邃烈焰红 · 三层高透清漆镜面光泽</p>
+        </div>
+      </div>
+      <div class="hints" id="hints">
+        <span>滚轮 / ↑↓ 切换</span>
+        <span>左右拖拽旋转</span>
+        <span>右上角网格总览</span>
+      </div>
+    </footer>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
